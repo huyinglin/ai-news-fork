@@ -1,0 +1,22 @@
+# Temporal Dynamic Configuration
+# T107: Development configuration for Temporal server
+
+# Frontend settings
+frontend.enableClientVersionCheck:
+  - value: true
+    constraints: {}
+
+# History settings
+history.MaximumSignalsPerExecution:
+  - value: 10000
+    constraints: {}
+
+# Limit number of concurrent workflow executions
+limit.maxIDLength:
+  - value: 255
+    constraints: {}
+
+# System settings
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+    constraints: {}

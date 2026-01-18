@@ -1,0 +1,1656 @@
+// GitHub Sentinel - Prisma Schema
+// Based on data-model.md specification
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// Enums
+// ============================================
+
+enum NotifyPreference {
+  SITE_ONLY // 仅站内通知
+  EMAIL_ONLY // 仅邮件通知
+  BOTH // 两者皆有
+  NONE // 不通知
+}
+
+enum UpdateCycle {
+  DAILY
+  WEEKLY
+}
+
+enum SubscriptionStatus {
+  ACTIVE // 正常
+  PAUSED // 暂停
+  ERROR // 仓库不可访问
+}
+
+enum NotificationType {
+  SITE // 站内通知
+  EMAIL // 邮件通知
+}
+
+enum NotificationStatus {
+  PENDING // 待发送
+  SENT // 已发送
+  FAILED // 发送失败
+  READ // 已读 (站内通知)
+}
+
+enum LoginMethod {
+  EMAIL // 邮箱密码
+  GOOGLE // Google OAuth
+  GITHUB // GitHub OAuth
+  PHONE // 手机号验证码
+}
+
+// ============================================
+// Activity Tracking Enums
+// ============================================
+
+enum ActivityType {
+  COMMIT
+  ISSUE
+  PULL_REQUEST
+}
+
+enum ActivityState {
+  OPEN
+  CLOSED
+  MERGED
+}
+
+// ============================================
+// User - 用户实体
+// ============================================
+model User {
+  id         String           @id @default(cuid())
+  email      String?          @unique
+  password   String? // bcrypt hashed - optional for OAuth users
+  name       String?
+  image      String? // Google profile picture URL (FR-010)
+  notifyPref NotifyPreference @default(BOTH)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  // Relations
+  subscriptions Subscription[]
+  reports       Report[]
+  notifications Notification[]
+
+  // NextAuth required relations
+  accounts        Account[]
+  sessions        Session[]
+  phoneCredential PhoneCredential?
+
+  // Progress events (006-realtime-progress-stream)
+  hnProgressEvents HNProgressEvent[]
+
+  @@map("users")
+}
+
+// ============================================
+// Subscription - 订阅实体
+// ============================================
+model Subscription {
+  id            String             @id @default(cuid())
+  userId        String
+  repoUrl       String // 完整 GitHub URL
+  repoOwner     String // e.g., "facebook"
+  repoName      String // e.g., "react"
+  updateCycle   UpdateCycle        @default(WEEKLY)
+  lastFetchedAt DateTime?
+  status        SubscriptionStatus @default(ACTIVE)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  // Relations
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  updates          RepositoryUpdate[]
+  activityItems    ActivityItem[]
+  activityCoverage ActivityCoverage[]
+
+  // Constraints
+  @@unique([userId, repoUrl]) // 防止重复订阅
+  @@index([userId])
+  @@index([updateCycle, status])
+  @@map("subscriptions")
+}
+
+// ============================================
+// ActivityItem - 活动条目 (Commits, Issues, PRs)
+// ============================================
+model ActivityItem {
+  id             String       @id @default(cuid())
+  subscriptionId String
+  type           ActivityType
+  externalId     String // 格式: "{type}:{github_id}"，用于去重
+  title          String       @db.VarChar(500)
+  url            String       @db.VarChar(2048)
+  author         String       @db.VarChar(100)
+  authorAvatar   String?      @db.VarChar(2048)
+
+  // 提取的高频查询字段（避免 JSON 查询）
+  state        ActivityState?
+  commentCount Int            @default(0)
+
+  // 时间字段（全部 UTC，使用 timestamptz）
+  createdAt DateTime @db.Timestamptz // GitHub 上的创建时间
+  updatedAt DateTime @db.Timestamptz // GitHub 上的更新时间
+  fetchedAt DateTime @default(now()) @db.Timestamptz
+
+  // 软删除支持
+  deletedAt DateTime? @db.Timestamptz
+
+  // 扩展数据（低频访问）
+  metadata Json?
+
+  // Relations
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  // Indexes for common queries
+  @@unique([subscriptionId, type, externalId])
+  @@index([subscriptionId, type, state, createdAt(sort: Desc)])
+  @@index([subscriptionId, createdAt(sort: Desc)])
+  @@index([author, createdAt(sort: Desc)])
+  @@index([fetchedAt])
+  @@index([deletedAt, fetchedAt])
+  @@map("activity_items")
+}
+
+// ============================================
+// ActivityCoverage - 已获取的时间段记录
+// ============================================
+model ActivityCoverage {
+  id             String   @id @default(cuid())
+  subscriptionId String
+  date           DateTime @db.Date // 按天记录覆盖情况
+  itemCount      Int      @default(0) // 该天的动态数量
+  checkedAt      DateTime @default(now()) // 检查时间
+
+  // Relations
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, date])
+  @@index([subscriptionId, date])
+  @@map("activity_coverage")
+}
+
+// ============================================
+// RepositoryUpdate - 仓库更新数据
+// ============================================
+model RepositoryUpdate {
+  id               String   @id @default(cuid())
+  subscriptionId   String
+  fetchedAt        DateTime @default(now())
+  periodStart      DateTime // 更新周期开始时间
+  periodEnd        DateTime // 更新周期结束时间
+  commitsJson      Json // 提交记录 JSON
+  issuesJson       Json // Issue 变更 JSON
+  pullRequestsJson Json // PR 变更 JSON
+  hasChanges       Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  // Relations
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  reports      Report[]
+
+  @@index([subscriptionId])
+  @@index([fetchedAt])
+  @@map("repository_updates")
+}
+
+// ============================================
+// Report - AI 生成的分析报告
+// ============================================
+model Report {
+  id                 String    @id @default(cuid())
+  userId             String
+  repositoryUpdateId String?
+  title              String // 报告标题
+  content            String    @db.Text // 报告内容 (Markdown)
+  summary            String? // 简短摘要
+  createdAt          DateTime  @default(now())
+  deletedAt          DateTime? // 软删除标记
+
+  // Relations
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repositoryUpdate RepositoryUpdate? @relation(fields: [repositoryUpdateId], references: [id], onDelete: SetNull)
+  notifications    Notification[]
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([deletedAt])
+  @@map("reports")
+}
+
+// ============================================
+// Notification - 通知记录
+// ============================================
+model Notification {
+  id        String             @id @default(cuid())
+  userId    String
+  reportId  String
+  type      NotificationType
+  status    NotificationStatus @default(PENDING)
+  sentAt    DateTime?
+  error     String? // 发送失败原因
+  createdAt DateTime           @default(now())
+
+  // Relations
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@map("notifications")
+}
+
+// ============================================
+// NextAuth Models (required for auth)
+// ============================================
+model Account {
+  id                       String  @id @default(cuid())
+  userId                   String
+  type                     String
+  provider                 String
+  providerAccountId        String
+  refresh_token            String? @db.Text
+  access_token             String? @db.Text
+  expires_at               Int?
+  token_type               String?
+  scope                    String?
+  id_token                 String? @db.Text
+  session_state            String?
+  refresh_token_expires_in Int?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// ============================================
+// PhoneCredential - 手机号凭证
+// FR-014: AES-256-GCM 加密存储
+// ============================================
+model PhoneCredential {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  phoneEncrypted String // AES-256-GCM 加密的手机号 (格式: iv:tag:encrypted)
+  phoneHash      String   @unique // SHA-256 哈希值 (用于唯一性约束和查询)
+  phoneLast4     String // 手机号后4位明文 (用于客服验证)
+  createdAt      DateTime @default(now())
+  lastUsedAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([phoneHash])
+  @@index([userId])
+  @@map("phone_credentials")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================
+// Hacker News Feature - Enums
+// ============================================
+
+enum HNFetchFrequency {
+  DAILY // 每天一次
+  EVERY_4H // 每 4 小时
+  EVERY_8H // 每 8 小时
+}
+
+enum HNJobStatus {
+  IN_PROGRESS // 进行中
+  COMPLETED // 完成
+  FAILED // 失败
+}
+
+// ============================================
+// Progress Event Enums (006-realtime-progress-stream)
+// ============================================
+
+enum HNProgressEventType {
+  STARTED // 任务开始
+  FETCHING_IDS // 获取文章 ID 列表
+  FETCHING_DETAILS // 获取文章详情
+  FETCHING_CONTENT // 抓取文章内容
+  GENERATING_SUMMARY // 生成中文摘要
+  RANKING // AI 排序
+  SAVING // 保存到数据库
+  COMPLETED // 任务完成
+  FAILED // 任务失败
+  CANCELLED // 任务取消
+}
+
+enum HNProgressStepStatus {
+  PENDING // 等待中
+  IN_PROGRESS // 进行中
+  COMPLETED // 已完成
+  FAILED // 失败
+}
+
+// ============================================
+// HNGlobalSettings - 全局 HN 抓取配置
+// ============================================
+model HNGlobalSettings {
+  id              String           @id @default(cuid())
+  fetchFrequency  HNFetchFrequency @default(DAILY)
+  lastFetchedAt   DateTime?
+  nextScheduledAt DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@map("hn_global_settings")
+}
+
+// ============================================
+// HNFetchJob - 抓取任务记录
+// ============================================
+model HNFetchJob {
+  id           String      @id @default(cuid())
+  status       HNJobStatus @default(IN_PROGRESS)
+  startedAt    DateTime    @default(now())
+  completedAt  DateTime?
+  itemCount    Int         @default(0) // 成功抓取的新闻数量
+  errorMessage String?     @db.Text // 错误信息（如有）
+  triggeredBy  String? // 触发者 userId（手动触发时）
+  createdAt    DateTime    @default(now())
+
+  // Relations
+  items          HackerNewsItem[]
+  progressEvents HNProgressEvent[]
+
+  @@index([status])
+  @@index([startedAt])
+  @@index([triggeredBy])
+  @@map("hn_fetch_jobs")
+}
+
+// ============================================
+// HackerNewsItem - 热点新闻条目
+// ============================================
+model HackerNewsItem {
+  id               String   @id @default(cuid())
+  fetchJobId       String? // 关联的抓取任务
+  hnStoryId        Int      @unique // HN 故事 ID（唯一标识）
+  title            String   @db.VarChar(500) // 新闻标题
+  url              String?  @db.VarChar(2048) // 原文链接
+  content          String?  @db.Text // 原文内容
+  summary          String?  @db.Text // AI 生成的摘要
+  hnScore          Int      @default(0) // HN 分数
+  commentCount     Int      @default(0) // 评论数
+  author           String?  @db.VarChar(100) // 作者
+  hnPublishedAt    DateTime // HN 发布时间
+  fetchedAt        DateTime @default(now()) // 抓取时间
+  hotRank          Int      @default(1) // 热度排名（LLM 评估，1-50）
+  contentAvailable Boolean  @default(true) // 原文是否可用
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relations
+  fetchJob HNFetchJob? @relation(fields: [fetchJobId], references: [id], onDelete: SetNull)
+
+  @@index([fetchJobId])
+  @@index([hnScore])
+  @@index([hotRank])
+  @@index([fetchedAt])
+  @@index([hnPublishedAt])
+  @@map("hacker_news_items")
+}
+
+// ============================================
+// HNProgressEvent - 进度事件记录
+// 006-realtime-progress-stream
+// ============================================
+model HNProgressEvent {
+  id     String              @id @default(cuid())
+  jobId  String // 关联的抓取任务 ID
+  userId String // 触发任务的用户 ID (用于隔离)
+  type   HNProgressEventType // 事件类型
+
+  // 步骤信息
+  stepName    String // 步骤名称
+  stepCurrent Int // 当前进度
+  stepTotal   Int // 总数
+  stepStatus  HNProgressStepStatus // 步骤状态
+
+  // 消息
+  message String @db.VarChar(500) // 进度消息
+
+  // 详细信息 (可选)
+  detail Json? // { url?, title?, success?, error?, duration? }
+
+  // 时间
+  createdAt DateTime @default(now())
+
+  // Relations
+  job  HNFetchJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@index([userId, createdAt])
+  @@map("hn_progress_events")
+}
+
+// ============================================
+// arXiv Feature - Enums
+// ============================================
+
+enum ArxivFetchFrequency {
+  WEEKLY // 每周一次
+  DAILY // 每天一次
+}
+
+enum ArxivJobStatus {
+  IN_PROGRESS // 进行中
+  COMPLETED // 完成
+  FAILED // 失败
+}
+
+enum ArxivProgressEventType {
+  STARTED // 任务开始
+  FETCHING_LIST // 获取论文列表
+  FETCHING_DETAILS // 获取论文详情
+  GENERATING_SUMMARY // 生成中文摘要和结论
+  RANKING // AI 热度排名
+  SAVING // 保存到数据库
+  COMPLETED // 任务完成
+  FAILED // 任务失败
+  CANCELLED // 任务取消
+}
+
+enum ArxivProgressStepStatus {
+  PENDING // 等待中
+  IN_PROGRESS // 进行中
+  COMPLETED // 已完成
+  FAILED // 失败
+}
+
+// ============================================
+// ArxivGlobalSettings - 全局 arXiv 抓取配置
+// ============================================
+model ArxivGlobalSettings {
+  id              String              @id @default("singleton")
+  fetchFrequency  ArxivFetchFrequency @default(WEEKLY)
+  lastFetchedAt   DateTime?
+  nextScheduledAt DateTime?
+  categories      String[]            @default(["cs.AI", "cs.LG", "cs.CL", "cs.CV"])
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@map("arxiv_global_settings")
+}
+
+// ============================================
+// ArxivFetchJob - arXiv 抓取任务记录
+// ============================================
+model ArxivFetchJob {
+  id           String         @id @default(cuid())
+  status       ArxivJobStatus @default(IN_PROGRESS)
+  startedAt    DateTime       @default(now())
+  completedAt  DateTime?
+  itemCount    Int            @default(0) // 成功抓取的论文数量
+  errorMessage String?        @db.Text // 错误信息（如有）
+  triggeredBy  String? // 触发者 userId（手动触发时）
+  createdAt    DateTime       @default(now())
+
+  // Relations
+  papers         ArxivPaper[]
+  progressEvents ArxivProgressEvent[]
+
+  @@index([status])
+  @@index([startedAt])
+  @@index([triggeredBy])
+  @@map("arxiv_fetch_jobs")
+}
+
+// ============================================
+// ArxivPaper - arXiv 论文条目
+// ============================================
+model ArxivPaper {
+  id          String   @id @default(cuid())
+  fetchJobId  String? // 关联的抓取任务
+  arxivId     String   @unique // arXiv ID (e.g., "2401.12345")
+  title       String   @db.VarChar(1000) // 英文标题
+  titleCn     String?  @db.VarChar(1000) // 中文标题
+  authors     String[] // 作者列表
+  abstract    String   @db.Text // 英文摘要
+  abstractCn  String?  @db.Text // 中文摘要
+  conclusions String?  @db.Text // LLM 生成的重要结论
+  categories  String[] // arXiv 分类 (e.g., ["cs.AI", "cs.LG"])
+  pdfUrl      String   @db.VarChar(2048) // PDF 链接
+  arxivUrl    String   @db.VarChar(2048) // arXiv 页面链接
+  publishedAt DateTime // 论文发布时间
+  fetchedAt   DateTime @default(now()) // 抓取时间
+  hotRank     Int      @default(0) // 热度排名（LLM 评估，1-20）
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  fetchJob ArxivFetchJob? @relation(fields: [fetchJobId], references: [id], onDelete: SetNull)
+
+  @@index([fetchJobId])
+  @@index([hotRank])
+  @@index([fetchedAt])
+  @@index([publishedAt])
+  @@map("arxiv_papers")
+}
+
+// ============================================
+// ArxivProgressEvent - arXiv 进度事件记录
+// ============================================
+model ArxivProgressEvent {
+  id     String                 @id @default(cuid())
+  jobId  String // 关联的抓取任务 ID
+  userId String // 触发任务的用户 ID (用于隔离)
+  type   ArxivProgressEventType // 事件类型
+
+  // 步骤信息
+  stepName    String // 步骤名称
+  stepCurrent Int // 当前进度
+  stepTotal   Int // 总数
+  stepStatus  ArxivProgressStepStatus // 步骤状态
+
+  // 消息
+  message String @db.VarChar(500) // 进度消息
+
+  // 详细信息 (可选)
+  detail Json? // { arxivId?, title?, success?, error?, duration? }
+
+  // 时间
+  createdAt DateTime @default(now())
+
+  // Relations
+  job ArxivFetchJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@index([userId, createdAt])
+  @@map("arxiv_progress_events")
+}
+
+// ============================================
+// GitHub Trending Feature - Enums
+// ============================================
+
+enum TrendingJobStatus {
+  IN_PROGRESS // 进行中
+  COMPLETED // 完成
+  FAILED // 失败
+}
+
+enum TrendingDateRange {
+  DAILY // 今日
+  WEEKLY // 本周
+  MONTHLY // 本月
+}
+
+enum TrendingProgressEventType {
+  STARTED // 任务开始
+  FETCHING_REPOS // 获取仓库列表
+  FETCHING_DEVELOPERS // 获取开发者列表
+  GENERATING_INTRO // 生成中文介绍
+  FETCHING_LANGUAGES // 获取语言统计
+  SAVING // 保存到数据库
+  COMPLETED // 任务完成
+  FAILED // 任务失败
+  CANCELLED // 任务取消
+}
+
+enum TrendingProgressStepStatus {
+  PENDING // 等待中
+  IN_PROGRESS // 进行中
+  COMPLETED // 已完成
+  FAILED // 失败
+}
+
+// ============================================
+// TrendingGlobalSettings - 全局 Trending 配置
+// ============================================
+model TrendingGlobalSettings {
+  id               String    @id @default("singleton")
+  languages        String[]  @default([]) // 空数组表示所有语言
+  autoFetchEnabled Boolean   @default(true)
+  lastFetchedAt    DateTime?
+  nextScheduledAt  DateTime?
+  updatedAt        DateTime  @updatedAt
+
+  @@map("trending_global_settings")
+}
+
+// ============================================
+// TrendingFetchJob - Trending 抓取任务记录
+// ============================================
+model TrendingFetchJob {
+  id           String            @id @default(cuid())
+  status       TrendingJobStatus @default(IN_PROGRESS)
+  dateRange    TrendingDateRange @default(DAILY)
+  startedAt    DateTime          @default(now())
+  completedAt  DateTime?
+  repoCount    Int               @default(0)
+  devCount     Int               @default(0)
+  errorMessage String?           @db.Text
+  triggeredBy  String?
+
+  // Relations
+  repos          TrendingRepo[]
+  developers     TrendingDeveloper[]
+  progressEvents TrendingProgressEvent[]
+
+  @@index([status])
+  @@index([startedAt])
+  @@map("trending_fetch_jobs")
+}
+
+// ============================================
+// TrendingRepo - Trending 仓库
+// ============================================
+model TrendingRepo {
+  id                  String            @id @default(cuid())
+  repoFullName        String // e.g., "facebook/react"
+  repoUrl             String
+  description         String?           @db.Text
+  descriptionCn       String?           @db.Text
+  descriptionCnSource String? // 'llm' | 'fallback'
+  language            String? // 主语言
+  languageColor       String? // 主语言颜色 "#f1e05a"
+  languages           Json? // 语言统计 [{ name, percentage, color, bytes }]
+  stars               Int               @default(0)
+  forks               Int               @default(0)
+  starsToday          Int               @default(0)
+  builtBy             Json? // 贡献者列表
+  dateRange           TrendingDateRange
+  rank                Int               @default(0)
+  fetchedAt           DateTime          @default(now())
+  fetchJobId          String?
+
+  // Relations
+  fetchJob TrendingFetchJob? @relation(fields: [fetchJobId], references: [id], onDelete: SetNull)
+
+  @@unique([repoFullName, dateRange, fetchJobId])
+  @@index([dateRange, fetchedAt])
+  @@index([language])
+  @@index([rank])
+  @@map("trending_repos")
+}
+
+// ============================================
+// TrendingDeveloper - Trending 开发者
+// ============================================
+model TrendingDeveloper {
+  id              String            @id @default(cuid())
+  username        String
+  profileUrl      String
+  avatarUrl       String?
+  name            String?
+  introCn         String?           @db.Text
+  introCnSource   String? // 'llm' | 'fallback'
+  popularRepo     String?
+  popularRepoDesc String?           @db.Text
+  popularRepoUrl  String?
+  sponsorable     Boolean           @default(false)
+  dateRange       TrendingDateRange
+  rank            Int               @default(0)
+  fetchedAt       DateTime          @default(now())
+  fetchJobId      String?
+
+  // Relations
+  fetchJob TrendingFetchJob? @relation(fields: [fetchJobId], references: [id], onDelete: SetNull)
+
+  @@unique([username, dateRange, fetchJobId])
+  @@index([dateRange, fetchedAt])
+  @@index([rank])
+  @@map("trending_developers")
+}
+
+// ============================================
+// TrendingProgressEvent - Trending 进度事件记录
+// ============================================
+model TrendingProgressEvent {
+  id     String                    @id @default(cuid())
+  jobId  String
+  userId String
+  type   TrendingProgressEventType
+
+  // 步骤信息
+  stepName    String?
+  stepCurrent Int?
+  stepTotal   Int?
+  stepStatus  TrendingProgressStepStatus?
+
+  // 消息
+  message String @db.VarChar(500)
+
+  // 详细信息 (可选)
+  detail Json?
+
+  // 时间
+  createdAt DateTime @default(now())
+
+  // Relations
+  job TrendingFetchJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@index([userId, createdAt])
+  @@map("trending_progress_events")
+}
+
+// ============================================
+// YouTube Feature - Enums
+// 基于审查报告 P0#4 建议：统一状态机定义
+// ============================================
+
+// Video 大状态 (简化为运行状态，而非处理步骤)
+enum YouTubeVideoStatus {
+  PENDING // 待处理
+  RUNNING // 处理中 (统一的运行状态)
+  COMPLETED // 已完成
+  FAILED // 失败
+  CANCELED // 已取消
+}
+
+// 视频处理步骤 (单一来源 enum - P0#4 建议)
+// Job 的 currentStep 和 Event 的 type 都使用此 enum
+enum YouTubeVideoStep {
+  DOWNLOADING // 下载视频
+  EXTRACTING_AUDIO // 提取音频
+  ANALYZING // 视频内容分析 (Qwen-VL)
+  TRANSCRIBING // ASR 语音转文字
+  TRANSLATING // 翻译转录文本
+  SUMMARIZING // 生成摘要
+  EXTRACTING_HOTSPOTS // 提取视频热点时间节点
+  SAVING // 保存结果
+  CLEANUP // 清理临时文件
+}
+
+enum YouTubeJobStatus {
+  PENDING // 待处理
+  IN_PROGRESS // 进行中
+  COMPLETED // 完成
+  FAILED // 失败
+  CANCELED // 已取消
+}
+
+// 队列项状态 (YouTube 批量处理队列)
+enum QueueItemStatus {
+  QUEUED // 等待处理
+  PROCESSING // 正在处理
+  COMPLETED // 已完成
+  FAILED // 失败 (可重试)
+  SKIPPED // 跳过 (如视频太长)
+  CANCELLED // 已取消
+}
+
+// ============================================
+// YouTubeGlobalSettings - 全局 YouTube 配置
+// 基于审查报告 P1#2：成本闸门与并发控制
+// ============================================
+model YouTubeGlobalSettings {
+  id String @id @default("singleton")
+
+  // 同步设置
+  autoFetchEnabled Boolean   @default(true)
+  syncHour         Int       @default(10) // 每天同步时间 (小时)
+  syncTimezone     String    @default("Asia/Shanghai")
+  lastSyncAt       DateTime?
+  nextScheduledAt  DateTime?
+
+  // 成本闸门 (P1#2 建议)
+  maxVideoDuration          Int @default(1800) // 最大视频时长 (秒)，默认 30 分钟
+  maxVideosPerChannelPerDay Int @default(5) // 每频道每日最大处理数
+  maxConcurrentJobs         Int @default(3) // 最大并发处理任务数
+  maxFramesPerVideo         Int @default(30) // 每视频最大抽帧数 (用于 Qwen-VL)
+  maxVideosPerSync          Int @default(10) // 每次同步最多处理的新视频数
+
+  // 自动处理设置
+  autoProcessNewVideos Boolean @default(true) // 同步后自动处理新视频
+
+  // 字幕优先策略 (P2#2 建议)
+  preferCaptions             Boolean @default(true) // 优先使用 YouTube 字幕
+  skipProcessingIfNoCaptions Boolean @default(false) // 无字幕时跳过处理
+
+  // ============================================
+  // 队列处理设置 (批量视频处理)
+  // ============================================
+  queueMaxConcurrent    Int @default(5) // 最大并发处理数
+  queueMaxVideosPerHour Int @default(20) // 每小时最大处理数
+  queueMaxVideosPerDay  Int @default(100) // 每天最大处理数
+
+  // DashScope 速率限制
+  dashscopeTPM Int @default(100000) // Tokens Per Minute
+  dashscopeRPM Int @default(60) // Requests Per Minute
+
+  // 成本控制
+  dailyBudget        Float?  @default(50) // 每日预算 (CNY)，null 表示无限制
+  currentDailyCost   Float   @default(0) // 当前日成本
+  dailyCostResetAt   DateTime? // 日成本重置时间
+  onBudgetExceeded   String  @default("pause") // 超预算行为: pause | alert_only
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("youtube_global_settings")
+}
+
+// ============================================
+// YouTubeChannel - YouTube 频道订阅 (全局共享)
+// ============================================
+model YouTubeChannel {
+  id              String  @id @default(cuid())
+  channelId       String  @unique // YouTube channel ID (UCxxxx)
+  channelName     String
+  channelUrl      String
+  thumbnailUrl    String?
+  description     String? @db.Text
+  subscriberCount Int?
+  videoCount      Int?
+
+  // 订阅状态
+  isActive   Boolean   @default(true)
+  lastSyncAt DateTime?
+
+  // 增量同步支持 (P1#1 建议)
+  nextPageToken  String? // YouTube API 分页 token
+  publishedAfter DateTime? // 增量同步起始时间
+  etag           String? // API 响应 etag (用于条件请求)
+
+  // 关联
+  videos YouTubeVideo[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([channelId])
+  @@index([isActive])
+  @@map("youtube_channels")
+}
+
+// ============================================
+// YouTubeVideo - YouTube 视频
+// ============================================
+model YouTubeVideo {
+  id             String @id @default(cuid())
+  youtubeVideoId String @unique // YouTube video ID (11位字符)
+
+  // 基础信息
+  title         String
+  titleCn       String? // 中文标题
+  description   String?   @db.Text
+  descriptionCn String?   @db.Text // 中文描述
+  thumbnailUrl  String?
+  duration     Int? // 秒
+  publishedAt  DateTime?
+  viewCount    Int?
+  likeCount    Int?
+
+  // 处理状态 - 大状态 (P0#4 建议)
+  status YouTubeVideoStatus @default(PENDING)
+
+  // 字幕信息 (P2#2 建议)
+  hasCaptions      Boolean  @default(false) // 是否有 YouTube 字幕
+  captionLanguages String[] // 可用字幕语言列表
+  usedCaptions     Boolean  @default(false) // 是否使用了字幕而非 ASR
+
+  // AI 处理结果
+  transcript    String? @db.Text // ASR 转录文本或字幕文本 (原文)
+  transcriptCn  String? @db.Text // 中文翻译
+  videoAnalysis Json? // Qwen-VL 分析结果 (JSON schema 定义见 interfaces)
+  summaryCn     String? @db.Text // 中文摘要
+  keyPoints     Json? // 关键点列表 (JSON array)
+
+  // 视频热点时间节点 (Feature: 009-youtube-timeline)
+  hotspots           Json? // VideoHotspot[] - 带时间戳的热点列表
+  transcriptSegments Json? // TranscriptSegment[] - 保留时间戳的转录段落
+
+  // 成本追踪 (P1#2 建议)
+  processingCost  Float? // 处理成本估算 (元)
+  apiCallCount    Int    @default(0) // API 调用次数
+  framesExtracted Int? // 实际抽取的帧数
+
+  // 关联
+  channelId String
+  channel   YouTubeChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  // 处理任务
+  processingJobs YouTubeVideoJob[]
+
+  // 处理队列 (批量处理功能)
+  queueItem YouTubeProcessingQueue?
+
+  // LLM call logs
+  llmCallLogs YouTubeLLMCallLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([channelId])
+  @@index([status])
+  @@index([publishedAt])
+  @@index([youtubeVideoId])
+  @@map("youtube_videos")
+}
+
+// ============================================
+// YouTubeVideoJob - 视频处理任务
+// 基于审查报告 P0#4 + P1#4：字段重命名 + 幂等性
+// ============================================
+model YouTubeVideoJob {
+  id String @id @default(cuid())
+
+  // 关联视频 - 重命名避免混淆 (P0#4 建议)
+  youtubeVideoId String // 指向 YouTubeVideo.id (cuid)
+  video          YouTubeVideo @relation(fields: [youtubeVideoId], references: [id], onDelete: Cascade)
+
+  // 任务状态
+  status      YouTubeJobStatus  @default(PENDING)
+  currentStep YouTubeVideoStep? // 当前处理步骤 (使用统一 enum)
+  progress    Int               @default(0) // 0-100
+
+  // 幂等性支持 (P1#4 建议)
+  idempotencyKey String? @unique // 幂等键，格式: "{youtubeVideoId}:{timestamp}"
+  attemptNumber  Int     @default(1) // 重试次数
+
+  // 临时文件管理 (P0#3 建议)
+  tempDir          String? // 临时文件目录路径
+  tempDirCreatedAt DateTime? // 临时目录创建时间
+  tempDirCleanedAt DateTime? // 临时目录清理时间
+
+  // 心跳与超时 (P0#3 建议)
+  lastHeartbeat DateTime? // 最后心跳时间
+  timeoutAt     DateTime? // 超时时间
+
+  // Token tracking
+  totalInputTokens  Int   @default(0)
+  totalOutputTokens Int   @default(0)
+  totalTokens       Int   @default(0)
+  estimatedCost     Float @default(0)
+  llmCallCount      Int   @default(0)
+
+  errorMessage String?   @db.Text
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  // 进度事件
+  events YouTubeJobEvent[]
+
+  @@index([youtubeVideoId])
+  @@index([status])
+  @@index([idempotencyKey])
+  @@index([lastHeartbeat])
+  @@map("youtube_video_jobs")
+}
+
+// ============================================
+// YouTubeJobEvent - 任务进度事件
+// 基于审查报告 P0#4：使用统一的 YouTubeVideoStep enum
+// ============================================
+model YouTubeJobEvent {
+  id    String          @id @default(cuid())
+  jobId String
+  job   YouTubeVideoJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  // 事件类型 - 使用统一 enum (P0#4 建议)
+  step YouTubeVideoStep // 对应的处理步骤
+
+  // 步骤状态
+  stepStatus String // STARTED | IN_PROGRESS | COMPLETED | FAILED
+
+  message String? @db.VarChar(500)
+  detail  Json? // 详细信息 { duration?, error?, url?, framesCount?, etc. }
+
+  createdAt DateTime @default(now())
+
+  @@index([jobId])
+  @@index([jobId, createdAt])
+  @@map("youtube_job_events")
+}
+
+// ============================================
+// YouTubeProcessingQueue - 视频处理队列
+// 支持优先级排序、重试管理、成本预估
+// ============================================
+model YouTubeProcessingQueue {
+  id      String @id @default(cuid())
+  videoId String @unique
+
+  // 优先级 (数字越小优先级越高)
+  priority       Int     @default(100)
+  priorityReason String? // "short_video", "has_captions", "user_request", "recent_publish"
+
+  // 队列状态
+  status       QueueItemStatus @default(QUEUED)
+  attemptCount Int             @default(0)
+  maxAttempts  Int             @default(3)
+  nextRetryAt  DateTime?
+  lastError    String?         @db.Text
+
+  // 成本预估
+  estimatedCost Float?
+
+  // 元数据
+  batchId String? // 关联的批次 ID
+  addedBy String  @default("sync") // "sync" | "manual" | userId
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // 关联
+  video YouTubeVideo           @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  batch YouTubeProcessingBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+
+  @@index([status, priority, createdAt])
+  @@index([batchId])
+  @@index([nextRetryAt])
+  @@map("youtube_processing_queue")
+}
+
+// ============================================
+// YouTubeProcessingBatch - 视频处理批次
+// 跟踪批量处理进度、成本、状态
+// ============================================
+model YouTubeProcessingBatch {
+  id     String @id @default(cuid())
+  status String @default("RUNNING") // RUNNING | PAUSED | COMPLETED | CANCELLED | TIMEOUT | BUDGET_EXCEEDED
+
+  // 计数
+  totalVideos     Int @default(0)
+  completedVideos Int @default(0)
+  failedVideos    Int @default(0)
+  skippedVideos   Int @default(0)
+
+  // 成本追踪
+  totalCost   Float @default(0)
+  totalTokens Int   @default(0)
+
+  // 时间
+  estimatedEta DateTime?
+  startedAt    DateTime  @default(now())
+  completedAt  DateTime?
+
+  // 控制
+  maxConcurrent Int     @default(5)
+  isPaused      Boolean @default(false)
+
+  // Temporal 工作流关联
+  workflowId String?
+
+  // 触发者
+  triggeredBy String? // userId | "schedule" | "manual"
+
+  // Adaptive concurrency tracking
+  currentConcurrency Int @default(30)
+  peakConcurrency    Int @default(0)
+
+  // Retry and rate limit tracking
+  retryCount    Int @default(0)
+  rateLimitHits Int @default(0)
+
+  // Token tracking
+  totalInputTokens  Int @default(0)
+  totalOutputTokens Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // 关联
+  queueItems YouTubeProcessingQueue[]
+
+  // 关联同步日志
+  syncLog YouTubeSyncLog?
+
+  @@index([status, startedAt(sort: Desc)])
+  @@index([workflowId])
+  @@map("youtube_processing_batches")
+}
+
+// ============================================
+// YouTubeSyncLog - 同步批次日志
+// ============================================
+model YouTubeSyncLog {
+  id              String   @id @default(cuid())
+
+  syncType        String   // "scheduled" | "manual"
+  status          String   @default("running") // "running" | "completed" | "failed"
+
+  totalChannels   Int      @default(0)
+  successChannels Int      @default(0)
+  failedChannels  Int      @default(0)
+  newVideosFound  Int      @default(0)
+
+  startedAt       DateTime @default(now())
+  completedAt     DateTime?
+
+  // Relations
+  channelLogs     YouTubeSyncChannelLog[]
+  processingBatch YouTubeProcessingBatch? @relation(fields: [processingBatchId], references: [id], onDelete: SetNull)
+  processingBatchId String? @unique
+
+  @@index([status, startedAt(sort: Desc)])
+  @@map("youtube_sync_logs")
+}
+
+// ============================================
+// YouTubeSyncChannelLog - 单个频道同步日志
+// ============================================
+model YouTubeSyncChannelLog {
+  id            String   @id @default(cuid())
+  syncLogId     String
+  channelId     String
+  channelName   String
+
+  status        String   // "success" | "failed" | "skipped"
+  videosFound   Int      @default(0)
+  errorMessage  String?  @db.Text
+
+  durationMs    Int      // 毫秒
+  createdAt     DateTime @default(now())
+
+  syncLog       YouTubeSyncLog @relation(fields: [syncLogId], references: [id], onDelete: Cascade)
+
+  @@index([syncLogId])
+  @@map("youtube_sync_channel_logs")
+}
+
+// ============================================
+// YouTubeLLMCallLog - LLM 调用日志
+// ============================================
+model YouTubeLLMCallLog {
+  id              String   @id @default(cuid())
+
+  videoId         String
+  jobId           String
+  batchId         String?
+
+  step            String   // "translating" | "summarizing" | "extracting_hotspots"
+  model           String   // "qwen-plus" | "qwen-turbo" | "qwen-long-latest"
+  provider        String   // "dashscope"
+
+  inputTokens     Int
+  outputTokens    Int
+  totalTokens     Int
+  estimatedCost   Float    // CNY
+
+  latencyMs       Int
+  success         Boolean
+  errorMessage    String?  @db.Text
+
+  createdAt       DateTime @default(now())
+
+  video           YouTubeVideo @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@index([videoId])
+  @@index([batchId])
+  @@index([createdAt(sort: Desc)])
+  @@map("youtube_llm_call_logs")
+}
+
+// ============================================
+// SystemNotification - 系统通知
+// ============================================
+model SystemNotification {
+  id          String   @id @default(cuid())
+
+  type        String   // "success" | "warning" | "error" | "info"
+  title       String
+  message     String   @db.Text
+
+  source      String   // "youtube_sync" | "youtube_process" | "system"
+  sourceId    String?
+  actionUrl   String?
+
+  isRead      Boolean  @default(false)
+  isDismissed Boolean  @default(false)
+
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime?
+
+  @@index([isRead, isDismissed, createdAt(sort: Desc)])
+  @@map("system_notifications")
+}
+
+// ============================================
+// Unified Subscription Source Feature
+// 统一订阅源管理系统
+// ============================================
+
+enum SubscriptionSourceType {
+  GITHUB_REPO // GitHub 仓库
+  YOUTUBE_CHANNEL // YouTube 频道
+  HACKER_NEWS // HackerNews (单例)
+  ARXIV // arXiv 论文 (单例)
+  RSS_FEED // RSS 订阅源
+}
+
+enum SubscriptionSourceStatus {
+  ACTIVE // 正常
+  PAUSED // 暂停
+  ERROR // 错误
+  PENDING_SETUP // 待配置
+}
+
+enum UnifiedSyncFrequency {
+  REALTIME // 实时 (webhook)
+  HOURLY // 每小时
+  EVERY_4H // 每 4 小时
+  EVERY_8H // 每 8 小时
+  DAILY // 每天
+  WEEKLY // 每周
+}
+
+// ============================================
+// SubscriptionSource - 统一订阅源模型
+// ============================================
+model SubscriptionSource {
+  id          String                   @id @default(cuid())
+  type        SubscriptionSourceType
+  status      SubscriptionSourceStatus @default(ACTIVE)
+
+  // 显示信息
+  name        String // 显示名称
+  description String? @db.Text
+  iconUrl     String? // 图标/缩略图 URL
+
+  // 源标识
+  sourceUrl String  // 规范化 URL (GitHub URL, YouTube URL, RSS URL)
+  sourceId  String? // 平台特定 ID (channelId, repoOwner/repoName 等)
+
+  // 同步配置
+  syncFrequency   UnifiedSyncFrequency @default(DAILY)
+  lastSyncAt      DateTime?
+  nextScheduledAt DateTime?
+
+  // 类型特定配置 (JSON 多态)
+  config Json? // GitHubRepoConfig | YouTubeChannelConfig | RssFeedConfig 等
+
+  // LLM 检测元数据
+  detectedType   SubscriptionSourceType? // LLM 检测的类型
+  detectionScore Float? // 置信度 (0-1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // 关联
+  syncJobs SourceSyncJob[]
+  rssFeed  RssFeed?
+
+  @@unique([type, sourceUrl]) // 防止重复订阅
+  @@index([type, status])
+  @@index([nextScheduledAt])
+  @@map("subscription_sources")
+}
+
+// ============================================
+// SourceSyncJob - 统一同步任务
+// ============================================
+model SourceSyncJob {
+  id       String             @id @default(cuid())
+  sourceId String
+  source   SubscriptionSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  status       String    @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED | FAILED | CANCELED
+  startedAt    DateTime?
+  completedAt  DateTime?
+  itemCount    Int       @default(0) // 处理的条目数
+  errorMessage String?   @db.Text
+  triggeredBy  String? // userId 或 "schedule"
+
+  // 进度事件
+  progressEvents SourceProgressEvent[]
+
+  createdAt DateTime @default(now())
+
+  @@index([sourceId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("source_sync_jobs")
+}
+
+// ============================================
+// SourceProgressEvent - 统一进度事件
+// ============================================
+model SourceProgressEvent {
+  id     String        @id @default(cuid())
+  jobId  String
+  job    SourceSyncJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId String
+
+  // 事件信息
+  type        String // STARTED | FETCHING | PROCESSING | COMPLETED | FAILED | CANCELLED
+  stepName    String
+  stepCurrent Int
+  stepTotal   Int
+  stepStatus  String // PENDING | IN_PROGRESS | COMPLETED | FAILED
+  message     String @db.VarChar(500)
+  detail      Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([userId, createdAt])
+  @@map("source_progress_events")
+}
+
+// ============================================
+// RssFeed - RSS 订阅源详情
+// ============================================
+model RssFeed {
+  id       String             @id @default(cuid())
+  sourceId String             @unique
+  source   SubscriptionSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  feedUrl         String  @unique
+  feedTitle       String?
+  feedDescription String? @db.Text
+  feedLanguage    String?
+  feedImageUrl    String?
+  lastBuildDate   DateTime?
+  etag            String? // 条件请求: ETag
+  lastModified    String? // 条件请求: Last-Modified
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // 关联
+  items RssFeedItem[]
+
+  @@map("rss_feeds")
+}
+
+// ============================================
+// RssFeedItem - RSS 条目
+// ============================================
+model RssFeedItem {
+  id     String  @id @default(cuid())
+  feedId String
+  feed   RssFeed @relation(fields: [feedId], references: [id], onDelete: Cascade)
+
+  guid        String // RSS item GUID (唯一标识)
+  title       String   @db.VarChar(500)
+  titleCn     String?  @db.VarChar(500) // 中文翻译
+  link        String   @db.VarChar(2048)
+  description String?  @db.Text
+  descriptionCn String? @db.Text // 中文翻译
+  content     String?  @db.Text // 全文内容
+  contentCn   String?  @db.Text // 中文翻译
+  author      String?
+  categories  String[]
+  pubDate     DateTime?
+  summaryCn   String?  @db.Text // AI 生成摘要
+
+  fetchedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([feedId, guid])
+  @@index([feedId, pubDate(sort: Desc)])
+  @@map("rss_feed_items")
+}
+
+// ============================================
+// Dashboard Activity Record Feature
+// 仪表盘活动记录系统
+// ============================================
+
+enum DashboardActivityType {
+  HN_FETCH // HackerNews 抓取完成
+  ARXIV_FETCH // arXiv 论文抓取完成
+  TRENDING_FETCH // GitHub Trending 抓取完成
+  RSS_SYNC // RSS 订阅同步完成
+  YOUTUBE_PROCESS // YouTube 视频处理完成
+  GITHUB_UPDATE // GitHub 仓库更新
+  REPORT_GENERATE // 报告生成完成
+  TWITTER_FETCH // Twitter 推文抓取完成
+}
+
+enum DashboardActivityStatus {
+  SUCCESS // 成功
+  PARTIAL // 部分成功
+  FAILED // 失败
+}
+
+// ============================================
+// DashboardActivity - 统一仪表盘活动记录
+// ============================================
+model DashboardActivity {
+  id     String                  @id @default(cuid())
+  type   DashboardActivityType
+  status DashboardActivityStatus @default(SUCCESS)
+
+  // 显示信息
+  title     String  @db.VarChar(500) // 活动标题（中文）
+  summary   String? @db.VarChar(1000) // 活动摘要
+  itemCount Int     @default(0) // 处理的条目数量
+
+  // 关联内容（用于跳转）
+  contentType String?  // 内容类型标识: 'hacker_news' | 'arxiv' | 'trending' | 'rss' | 'youtube'
+  contentId   String? // 单个内容 ID（如果适用）
+  contentIds  String[] @default([]) // 多个内容 ID 列表
+
+  // 关联的任务 Job
+  sourceJobId   String? // 来源任务 ID（HNFetchJob.id, ArxivFetchJob.id 等）
+  sourceJobType String? // 来源任务类型
+
+  // 触发者
+  triggeredBy String? // 用户 ID 或 'system' / 'schedule'
+
+  // 错误信息（失败时）
+  errorMessage String? @db.Text
+
+  // 时间
+  startedAt   DateTime? // 任务开始时间
+  completedAt DateTime  @default(now()) // 完成时间
+  createdAt   DateTime  @default(now())
+
+  @@index([type, completedAt(sort: Desc)])
+  @@index([completedAt(sort: Desc)])
+  @@index([triggeredBy, completedAt(sort: Desc)])
+  @@map("dashboard_activities")
+}
+
+// ============================================
+// Twitter Feature - Enums
+// ============================================
+
+enum TwitterJobStatus {
+  PENDING // 待处理
+  IN_PROGRESS // 进行中
+  COMPLETED // 完成
+  FAILED // 失败
+}
+
+enum TwitterProgressEventType {
+  STARTED // 任务开始
+  FETCHING_FOLLOWINGS // 获取关注列表
+  FETCHING_TWEETS // 获取推文
+  TRANSLATING // 翻译推文
+  CALCULATING_RANKS // 计算热度排名
+  SAVING // 保存到数据库
+  COMPLETED // 任务完成
+  FAILED // 任务失败
+  CANCELLED // 任务取消
+}
+
+enum TwitterProgressStepStatus {
+  PENDING // 等待中
+  IN_PROGRESS // 进行中
+  COMPLETED // 已完成
+  FAILED // 失败
+}
+
+// ============================================
+// TwitterSettings - 全局 Twitter 配置 (单例)
+// ============================================
+model TwitterSettings {
+  id String @id @default("singleton")
+
+  // 抓取配置
+  targetUsername String? @db.VarChar(100) // 目标账号用户名
+  maxFollowings  Int     @default(50) // 最多抓取多少关注者
+  tweetsPerUser  Int     @default(5) // 每个用户抓取多少推文
+
+  // 定时调度
+  syncEnabled Boolean @default(false)
+  syncHour    Int     @default(8) // 每天几点同步 (0-23)
+  syncMinute  Int     @default(0)
+
+  // 翻译设置
+  enableTranslation Boolean @default(true) // 是否启用推文翻译
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("twitter_settings")
+}
+
+// ============================================
+// TwitterUser - Twitter 用户 (关注列表)
+// ============================================
+model TwitterUser {
+  id              String  @id @default(cuid())
+  twitterId       String  @unique // Twitter 用户 ID
+  username        String // @handle
+  displayName     String
+  profileImageUrl String?
+  description     String? @db.Text
+  followersCount  Int     @default(0)
+  followingCount  Int     @default(0)
+
+  // 关联推文
+  tweets Tweet[]
+
+  fetchedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([username])
+  @@map("twitter_users")
+}
+
+// ============================================
+// Tweet - 推文
+// ============================================
+model Tweet {
+  id      String @id @default(cuid())
+  tweetId String @unique // Twitter 推文 ID
+
+  // 作者信息
+  authorId String
+  author   TwitterUser @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  // 内容
+  text   String  @db.Text
+  textCn String? @db.Text // 中文翻译
+
+  // 媒体
+  mediaUrls String[] @default([])
+
+  // 统计
+  likeCount    Int @default(0)
+  retweetCount Int @default(0)
+  replyCount   Int @default(0)
+  viewCount    Int @default(0)
+
+  // 热度排名 (根据互动计算)
+  hotRank Int @default(0)
+
+  // 时间
+  tweetedAt DateTime
+  fetchedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([authorId])
+  @@index([tweetedAt(sort: Desc)])
+  @@index([hotRank])
+  @@map("tweets")
+}
+
+// ============================================
+// TwitterFetchJob - Twitter 抓取任务记录
+// ============================================
+model TwitterFetchJob {
+  id     String           @id @default(cuid())
+  status TwitterJobStatus @default(PENDING)
+
+  // 统计
+  followingsCount Int @default(0)
+  tweetsCount     Int @default(0)
+  translatedCount Int @default(0)
+
+  // 错误信息
+  errorMessage String? @db.Text
+
+  // Temporal
+  workflowId String?
+
+  // 触发者
+  triggeredBy String?
+
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  // 关联
+  progressEvents TwitterProgressEvent[]
+
+  @@index([status])
+  @@index([createdAt(sort: Desc)])
+  @@map("twitter_fetch_jobs")
+}
+
+// ============================================
+// TwitterProgressEvent - Twitter 进度事件记录
+// ============================================
+model TwitterProgressEvent {
+  id     String                   @id @default(cuid())
+  jobId  String
+  job    TwitterFetchJob          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId String
+  type   TwitterProgressEventType
+
+  // 步骤信息
+  stepName    String
+  stepCurrent Int
+  stepTotal   Int
+  stepStatus  TwitterProgressStepStatus
+
+  // 消息
+  message String @db.VarChar(500)
+
+  // 详细信息 (可选)
+  detail Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([userId, createdAt])
+  @@map("twitter_progress_events")
+}

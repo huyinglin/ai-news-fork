@@ -1,0 +1,199 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Ant Design Theme Configuration Contract",
+  "description": "定义 Warm News Theme 到 Ant Design Token 的映射",
+  "version": "1.0.0",
+  "themeConfig": {
+    "light": {
+      "algorithm": "defaultAlgorithm",
+      "token": {
+        "colorPrimary": "#B45309",
+        "colorPrimaryHover": "#92400E",
+        "colorPrimaryActive": "#78350F",
+        "colorBgBase": "#FFFBF7",
+        "colorBgContainer": "#FFFFFF",
+        "colorBgElevated": "#FFFFFF",
+        "colorBgLayout": "#FFFBF7",
+        "colorText": "#292524",
+        "colorTextSecondary": "#57534E",
+        "colorTextTertiary": "#78716C",
+        "colorTextQuaternary": "#A8A29E",
+        "colorBorder": "#E7E5E4",
+        "colorBorderSecondary": "#F5F5F4",
+        "colorSuccess": "#059669",
+        "colorWarning": "#D97706",
+        "colorError": "#DC2626",
+        "colorInfo": "#0284C7",
+        "borderRadius": 8,
+        "borderRadiusSM": 4,
+        "borderRadiusLG": 12,
+        "borderRadiusXS": 2,
+        "fontFamily": "'Inter', ui-sans-serif, system-ui, sans-serif",
+        "fontSize": 14,
+        "fontSizeSM": 12,
+        "fontSizeLG": 16,
+        "fontSizeXL": 20,
+        "lineHeight": 1.7,
+        "controlHeight": 36,
+        "controlHeightSM": 28,
+        "controlHeightLG": 44,
+        "boxShadow": "0 1px 3px 0 rgba(41, 37, 36, 0.08), 0 1px 2px -1px rgba(41, 37, 36, 0.08)",
+        "boxShadowSecondary": "0 4px 6px -1px rgba(41, 37, 36, 0.08), 0 2px 4px -2px rgba(41, 37, 36, 0.06)"
+      },
+      "components": {
+        "Button": {
+          "primaryColor": "#B45309",
+          "borderRadius": 8,
+          "controlHeight": 36
+        },
+        "Card": {
+          "headerBg": "transparent",
+          "colorBgContainer": "#FFFFFF",
+          "borderRadiusLG": 12,
+          "paddingLG": 24
+        },
+        "Modal": {
+          "headerBg": "transparent",
+          "contentBg": "#FFFFFF",
+          "borderRadiusLG": 16
+        },
+        "Input": {
+          "activeBorderColor": "#B45309",
+          "hoverBorderColor": "#D97706",
+          "borderRadius": 8
+        },
+        "Select": {
+          "borderRadius": 8,
+          "controlHeight": 36
+        },
+        "Tag": {
+          "borderRadiusSM": 4
+        },
+        "Tooltip": {
+          "colorBgDefault": "#292524",
+          "colorTextLightSolid": "#F5F5F4"
+        },
+        "Progress": {
+          "defaultColor": "#B45309"
+        },
+        "Skeleton": {
+          "gradientFromColor": "#F5F5F4",
+          "gradientToColor": "#E7E5E4"
+        }
+      }
+    },
+    "dark": {
+      "algorithm": "darkAlgorithm",
+      "token": {
+        "colorPrimary": "#F59E0B",
+        "colorPrimaryHover": "#FBBF24",
+        "colorPrimaryActive": "#D97706",
+        "colorBgBase": "#1C1917",
+        "colorBgContainer": "#292524",
+        "colorBgElevated": "#44403C",
+        "colorBgLayout": "#1C1917",
+        "colorText": "#F5F5F4",
+        "colorTextSecondary": "#E7E5E4",
+        "colorTextTertiary": "#A8A29E",
+        "colorTextQuaternary": "#78716C",
+        "colorBorder": "#44403C",
+        "colorBorderSecondary": "#57534E",
+        "colorSuccess": "#34D399",
+        "colorWarning": "#FBBF24",
+        "colorError": "#F87171",
+        "colorInfo": "#38BDF8",
+        "borderRadius": 8,
+        "borderRadiusSM": 4,
+        "borderRadiusLG": 12,
+        "borderRadiusXS": 2,
+        "fontFamily": "'Inter', ui-sans-serif, system-ui, sans-serif",
+        "fontSize": 14,
+        "fontSizeSM": 12,
+        "fontSizeLG": 16,
+        "fontSizeXL": 20,
+        "lineHeight": 1.7,
+        "controlHeight": 36,
+        "controlHeightSM": 28,
+        "controlHeightLG": 44,
+        "boxShadow": "0 1px 3px 0 rgba(0, 0, 0, 0.3), 0 1px 2px -1px rgba(0, 0, 0, 0.3)",
+        "boxShadowSecondary": "0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -2px rgba(0, 0, 0, 0.3)"
+      },
+      "components": {
+        "Button": {
+          "primaryColor": "#F59E0B",
+          "borderRadius": 8,
+          "controlHeight": 36
+        },
+        "Card": {
+          "headerBg": "transparent",
+          "colorBgContainer": "#292524",
+          "borderRadiusLG": 12,
+          "paddingLG": 24
+        },
+        "Modal": {
+          "headerBg": "transparent",
+          "contentBg": "#292524",
+          "borderRadiusLG": 16
+        },
+        "Input": {
+          "activeBorderColor": "#F59E0B",
+          "hoverBorderColor": "#FBBF24",
+          "borderRadius": 8
+        },
+        "Select": {
+          "borderRadius": 8,
+          "controlHeight": 36
+        },
+        "Tag": {
+          "borderRadiusSM": 4
+        },
+        "Tooltip": {
+          "colorBgDefault": "#44403C",
+          "colorTextLightSolid": "#F5F5F4"
+        },
+        "Progress": {
+          "defaultColor": "#F59E0B"
+        },
+        "Skeleton": {
+          "gradientFromColor": "#44403C",
+          "gradientToColor": "#57534E"
+        }
+      }
+    },
+    "oled": {
+      "description": "通知页面使用的 OLED 深色主题",
+      "algorithm": "darkAlgorithm",
+      "token": {
+        "colorBgBase": "#0a0a0a",
+        "colorBgContainer": "#111111",
+        "colorBgElevated": "#1a1a1a",
+        "colorPrimary": "#00ff88",
+        "colorText": "#fafafa",
+        "colorTextSecondary": "#a1a1aa",
+        "colorBorder": "#27272a"
+      }
+    }
+  },
+  "cssVariableMapping": {
+    "--background": "colorBgBase",
+    "--foreground": "colorText",
+    "--card": "colorBgContainer",
+    "--card-foreground": "colorText",
+    "--popover": "colorBgElevated",
+    "--popover-foreground": "colorText",
+    "--primary": "colorPrimary",
+    "--primary-foreground": "colorTextLightSolid",
+    "--secondary": "colorBgLayout",
+    "--secondary-foreground": "colorTextSecondary",
+    "--muted": "colorBgLayout",
+    "--muted-foreground": "colorTextTertiary",
+    "--accent": "colorPrimaryBg",
+    "--accent-foreground": "colorPrimary",
+    "--destructive": "colorError",
+    "--destructive-foreground": "colorTextLightSolid",
+    "--border": "colorBorder",
+    "--input": "colorBorder",
+    "--ring": "colorPrimary",
+    "--radius": "borderRadius"
+  }
+}

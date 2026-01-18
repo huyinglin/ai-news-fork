@@ -1,0 +1,359 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Ant Design Component Mapping Contract",
+  "description": "定义 Radix UI/shadcn 组件到 Ant Design 组件的映射关系",
+  "version": "1.0.0",
+  "mappings": {
+    "P1_Infrastructure": {
+      "description": "基础设施组件",
+      "components": [
+        {
+          "source": {
+            "name": "Button",
+            "library": "shadcn",
+            "path": "src/components/ui/button.tsx",
+            "props": ["variant", "size", "asChild", "className"]
+          },
+          "target": {
+            "name": "Button",
+            "library": "antd",
+            "import": "import { Button } from 'antd'",
+            "props": {
+              "variant": {
+                "mapping": {
+                  "default": "type=\"default\"",
+                  "destructive": "danger",
+                  "outline": "type=\"default\"",
+                  "secondary": "type=\"default\"",
+                  "ghost": "type=\"text\"",
+                  "link": "type=\"link\""
+                }
+              },
+              "size": {
+                "mapping": {
+                  "default": "size=\"middle\"",
+                  "sm": "size=\"small\"",
+                  "lg": "size=\"large\"",
+                  "icon": "shape=\"circle\""
+                }
+              },
+              "asChild": "不支持，需要重构",
+              "className": "直接传递"
+            }
+          }
+        }
+      ]
+    },
+    "P2_CoreComponents": {
+      "description": "核心展示组件",
+      "components": [
+        {
+          "source": {
+            "name": "Card",
+            "library": "shadcn",
+            "path": "src/components/ui/card.tsx",
+            "subComponents": ["CardHeader", "CardTitle", "CardDescription", "CardContent", "CardFooter"]
+          },
+          "target": {
+            "name": "Card",
+            "library": "antd",
+            "import": "import { Card } from 'antd'",
+            "props": {
+              "CardHeader": "title + extra",
+              "CardTitle": "title",
+              "CardDescription": "在 title 下方使用 Typography.Text",
+              "CardContent": "children",
+              "CardFooter": "actions"
+            },
+            "notes": "V6 使用 variant='outlined' 替代 bordered"
+          }
+        },
+        {
+          "source": {
+            "name": "Dialog",
+            "library": "radix-ui",
+            "path": "src/components/ui/dialog.tsx",
+            "subComponents": ["DialogTrigger", "DialogContent", "DialogHeader", "DialogFooter", "DialogTitle", "DialogDescription"]
+          },
+          "target": {
+            "name": "Modal",
+            "library": "antd",
+            "import": "import { Modal } from 'antd'",
+            "props": {
+              "DialogTrigger": "外部按钮 + open 状态",
+              "DialogContent": "Modal children",
+              "DialogHeader": "title",
+              "DialogFooter": "footer",
+              "DialogTitle": "title",
+              "DialogDescription": "Modal children 内部"
+            },
+            "notes": "推荐使用 Modal.useModal() hooks API"
+          }
+        },
+        {
+          "source": {
+            "name": "DropdownMenu",
+            "library": "radix-ui",
+            "path": "src/components/ui/dropdown-menu.tsx"
+          },
+          "target": {
+            "name": "Dropdown",
+            "library": "antd",
+            "import": "import { Dropdown } from 'antd'",
+            "props": {
+              "DropdownMenuTrigger": "children (触发元素)",
+              "DropdownMenuContent": "menu={{ items }}",
+              "DropdownMenuItem": "items 数组中的对象"
+            },
+            "notes": "V6 使用 menu={{ items: [] }} 替代 overlay"
+          }
+        },
+        {
+          "source": {
+            "name": "Tabs",
+            "library": "radix-ui",
+            "path": "src/components/ui/tabs.tsx"
+          },
+          "target": {
+            "name": "Tabs",
+            "library": "antd",
+            "import": "import { Tabs } from 'antd'",
+            "props": {
+              "TabsList": "不需要，内置",
+              "TabsTrigger": "items[].label",
+              "TabsContent": "items[].children"
+            },
+            "notes": "V6 使用 items prop 替代子组件方式"
+          }
+        },
+        {
+          "source": {
+            "name": "Tooltip",
+            "library": "radix-ui",
+            "path": "src/components/ui/tooltip.tsx"
+          },
+          "target": {
+            "name": "Tooltip",
+            "library": "antd",
+            "import": "import { Tooltip } from 'antd'",
+            "props": {
+              "TooltipTrigger": "children",
+              "TooltipContent": "title"
+            }
+          }
+        },
+        {
+          "source": {
+            "name": "Progress",
+            "library": "radix-ui",
+            "path": "src/components/ui/progress.tsx"
+          },
+          "target": {
+            "name": "Progress",
+            "library": "antd",
+            "import": "import { Progress } from 'antd'",
+            "props": {
+              "value": "percent",
+              "max": "不需要，默认 100"
+            },
+            "notes": "支持 type='line'|'circle'|'dashboard'"
+          }
+        },
+        {
+          "source": {
+            "name": "Select",
+            "library": "radix-ui",
+            "path": "src/components/ui/select.tsx"
+          },
+          "target": {
+            "name": "Select",
+            "library": "antd",
+            "import": "import { Select } from 'antd'",
+            "props": {
+              "SelectTrigger": "不需要",
+              "SelectContent": "不需要",
+              "SelectItem": "options[]",
+              "SelectValue": "value + onChange"
+            },
+            "notes": "使用 options prop 替代子组件"
+          }
+        },
+        {
+          "source": {
+            "name": "Skeleton",
+            "library": "shadcn",
+            "path": "src/components/ui/skeleton.tsx"
+          },
+          "target": {
+            "name": "Skeleton",
+            "library": "antd",
+            "import": "import { Skeleton } from 'antd'",
+            "props": {
+              "className": "使用 Skeleton.Button/Avatar/Input/Image 等预设"
+            }
+          }
+        },
+        {
+          "source": {
+            "name": "Toast",
+            "library": "shadcn",
+            "path": "src/components/ui/toast.tsx"
+          },
+          "target": {
+            "name": "message/notification",
+            "library": "antd",
+            "import": "import { message, notification } from 'antd'",
+            "notes": "短消息用 message，复杂通知用 notification，推荐 hooks API"
+          }
+        },
+        {
+          "source": {
+            "name": "Alert",
+            "library": "shadcn",
+            "path": "src/components/ui/alert.tsx"
+          },
+          "target": {
+            "name": "Alert",
+            "library": "antd",
+            "import": "import { Alert } from 'antd'",
+            "props": {
+              "variant": {
+                "mapping": {
+                  "default": "type=\"info\"",
+                  "destructive": "type=\"error\""
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "P3_FormComponents": {
+      "description": "表单组件",
+      "components": [
+        {
+          "source": {
+            "name": "Input",
+            "library": "shadcn",
+            "path": "src/components/ui/input.tsx"
+          },
+          "target": {
+            "name": "Input",
+            "library": "antd",
+            "import": "import { Input } from 'antd'",
+            "notes": "搭配 Form.Item 使用获得验证功能"
+          }
+        },
+        {
+          "source": {
+            "name": "Checkbox",
+            "library": "radix-ui",
+            "path": "src/components/ui/checkbox.tsx"
+          },
+          "target": {
+            "name": "Checkbox",
+            "library": "antd",
+            "import": "import { Checkbox } from 'antd'",
+            "notes": "支持 Checkbox.Group"
+          }
+        },
+        {
+          "source": {
+            "name": "Label",
+            "library": "radix-ui",
+            "path": "src/components/ui/label.tsx"
+          },
+          "target": {
+            "name": "Form.Item",
+            "library": "antd",
+            "import": "import { Form } from 'antd'",
+            "notes": "Form.Item 内置 label 功能"
+          }
+        },
+        {
+          "source": {
+            "name": "Avatar",
+            "library": "radix-ui",
+            "path": "src/components/ui/avatar.tsx"
+          },
+          "target": {
+            "name": "Avatar",
+            "library": "antd",
+            "import": "import { Avatar } from 'antd'",
+            "props": {
+              "AvatarImage": "src",
+              "AvatarFallback": "icon 或 children"
+            }
+          }
+        },
+        {
+          "source": {
+            "name": "Separator",
+            "library": "radix-ui",
+            "path": "src/components/ui/separator.tsx"
+          },
+          "target": {
+            "name": "Divider",
+            "library": "antd",
+            "import": "import { Divider } from 'antd'",
+            "props": {
+              "orientation": "type=\"horizontal\"|\"vertical\""
+            }
+          }
+        },
+        {
+          "source": {
+            "name": "Badge",
+            "library": "shadcn",
+            "path": "src/components/ui/badge.tsx"
+          },
+          "target": {
+            "name": "Tag/Badge",
+            "library": "antd",
+            "import": "import { Tag, Badge } from 'antd'",
+            "notes": "文字标签用 Tag，数字徽标用 Badge"
+          }
+        }
+      ]
+    }
+  },
+  "deletionList": {
+    "files": [
+      "src/components/ui/button.tsx",
+      "src/components/ui/card.tsx",
+      "src/components/ui/dialog.tsx",
+      "src/components/ui/dropdown-menu.tsx",
+      "src/components/ui/tabs.tsx",
+      "src/components/ui/tooltip.tsx",
+      "src/components/ui/progress.tsx",
+      "src/components/ui/select.tsx",
+      "src/components/ui/skeleton.tsx",
+      "src/components/ui/toast.tsx",
+      "src/components/ui/alert.tsx",
+      "src/components/ui/input.tsx",
+      "src/components/ui/checkbox.tsx",
+      "src/components/ui/label.tsx",
+      "src/components/ui/avatar.tsx",
+      "src/components/ui/separator.tsx",
+      "src/components/ui/badge.tsx",
+      "src/components/ui/navigation-menu.tsx",
+      "src/components/ui/spinner.tsx",
+      "components.json"
+    ],
+    "dependencies": [
+      "@radix-ui/react-avatar",
+      "@radix-ui/react-checkbox",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-label",
+      "@radix-ui/react-navigation-menu",
+      "@radix-ui/react-progress",
+      "@radix-ui/react-select",
+      "@radix-ui/react-separator",
+      "@radix-ui/react-slot",
+      "@radix-ui/react-tabs",
+      "@radix-ui/react-tooltip",
+      "class-variance-authority"
+    ]
+  }
+}

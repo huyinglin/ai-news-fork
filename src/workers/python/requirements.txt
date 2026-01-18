@@ -1,0 +1,14 @@
+# Python Worker Dependencies
+# T018: Create Python requirements.txt
+
+# Temporal SDK
+temporalio>=1.7.0
+
+# Alibaba Cloud Bailian (DashScope) - Qwen AI
+dashscope>=1.14.0
+
+# Type checking
+pydantic>=2.0.0
+
+# Utilities
+python-dotenv>=1.0.0
